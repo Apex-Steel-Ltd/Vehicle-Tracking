@@ -32,8 +32,7 @@ def wialon_login():
             logger.info(f"Login Successful and GIS id updated Sucessfully. New gis id : {gis_id}")
             
     except Exception as e:
-        # logger.error(f"Error in wialon login : {e}")
-        frappe.log_error(frappe.get_traceback(),f"Error in wialon login : {e}")
+        frappe.log_error(title="Wialon Login Error", message=f"{e}\n{frappe.get_traceback()}")
 
     
 
@@ -69,8 +68,8 @@ def get_search_items():
         result = requests.post(url)
         data = result.json()
     except Exception as e:
-        # logger.error(f"Error in getting searchy_items : {e}")
-        frappe.log_error(f"Error in getting searchy_items : {e}")
+        frappe.log_error(title="Get Search Items Error", message=f"{e}\n{frappe.get_traceback()}")
+        data = {}
     
     return data
 
@@ -86,8 +85,8 @@ def get_location(coords):
         result = requests.post(url)
         data = result.json()
     except Exception as e:  
-        frappe.log_error(f"Error in get location function : {e}")
-        # logger.error(f"Error in get location function : {e}")
+        frappe.log_error(title="Get Location Error", message=f"{e}\n{frappe.get_traceback()}")
+        data = []
 
     return data
 
@@ -144,6 +143,8 @@ def fetch_vehicle_positions():
 
             driver_name = vehicle_driver_map.get(unit["nm"])
             driver_phone_number = driver_phone_map.get(driver_name) if driver_name else None
+            loc_data = get_location([{"lon": unit["pos"]["x"], "lat": unit["pos"]["y"]}])
+            location_str = loc_data[0] if isinstance(loc_data, list) and len(loc_data) > 0 else ""
 
             vehicles.append({
                 "id": unit["id"],
@@ -153,7 +154,7 @@ def fetch_vehicle_positions():
                 "time": unit["pos"]["t"],
                 "speed": unit["pos"]["s"],
                 "direction": unit["pos"]["c"],
-                "location": (get_location([{"lon": unit["pos"]["x"], "lat": unit["pos"]["y"]}]))[0],
+                "location": location_str,
                 "driver_name": driver_name,
                 "driver_number": driver_phone_number
             })
@@ -161,7 +162,8 @@ def fetch_vehicle_positions():
         return vehicles
 
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(),f"Error in get vehicle positions API : {e}")
+        frappe.log_error(title="Get Vehicle Positions Error", message=f"{e}\n{frappe.get_traceback()}")
+        return []
         return []
 
 # @frappe.whitelist()

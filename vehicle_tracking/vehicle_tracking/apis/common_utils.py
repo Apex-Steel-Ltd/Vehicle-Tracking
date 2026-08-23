@@ -13,11 +13,17 @@ def login():
         WIALON_TOKEN = Settings.wialon_token_live
 
         login_result = requests.post(f'{WIALON_BASE_URL}?svc=token/login&params={{"token":"{WIALON_TOKEN}"}}&sid')
-        sid = login_result.json().get('eid')
-        gis_id = login_result.json().get("gis_sid")
-        return sid,gis_id
+        res_data = login_result.json()
+        if isinstance(res_data, dict):
+            sid = res_data.get('eid')
+            gis_id = res_data.get("gis_sid")
+            if sid and gis_id:
+                return sid, gis_id
+            frappe.log_error(title="Wialon Login Failed", message=f"Wialon login response: {res_data}")
+        return None, None
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(),f"Error in apis/Commonutils file Login function - {e}")
+        frappe.log_error(title="Wialon Login Error", message=f"{e}\n{frappe.get_traceback()}")
+        return None, None
 
 def update_session_id(Name,session_id,geolocation_id):
     try:
@@ -29,7 +35,7 @@ def update_session_id(Name,session_id,geolocation_id):
         session_doc.save()
 
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(),f"Error in apis/Commonutils file update session Id function - {e}")
+        frappe.log_error(title="Update Session ID Error", message=f"{e}\n{frappe.get_traceback()}")
 
 ##############################################################
 # Exceute Command
@@ -61,7 +67,7 @@ def get_vehicle_id(vehicle_name):
         return vehicle_id
 
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(),f"Error in Get Vehicle Id Function-{e}")
+        frappe.log_error(title="Get Vehicle ID Error", message=f"{e}\n{frappe.get_traceback()}")
 
 @frappe.whitelist()
 def get_sensor_data(vehicle_name):
@@ -88,4 +94,4 @@ def get_sensor_data(vehicle_name):
         return sens_data
 
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(),f"Error in Get Sensor data Function-{e}")
+        frappe.log_error(title="Get Sensor Data Error", message=f"{e}\n{frappe.get_traceback()}")

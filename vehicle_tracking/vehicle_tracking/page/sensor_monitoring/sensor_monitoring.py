@@ -8,7 +8,10 @@ from vehicle_tracking.vehicle_tracking.apis.common_utils import login, update_se
 def get_sensor_details():
     try:
 
-        sid,gis_id = login()
+        sid, gis_id = login()
+        if not sid:
+            frappe.log_error(title="Sensor Details - Login Failed", message="Failed to obtain session ID")
+            return
         params = {
             "spec": {
                 "itemsType": "avl_unit",
@@ -44,7 +47,7 @@ def get_sensor_details():
 
             # print(f"====>>>> Sensor details Inserted : {d['nm']}")
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), f"Error in get sensor details Function, {e}")
+        frappe.log_error(title="Get Sensor Details Error", message=f"{e}\n{frappe.get_traceback()}")
 
 @frappe.whitelist()
 def get_sensor_names(vehicle):
@@ -58,7 +61,8 @@ def get_sensor_names(vehicle):
         return sensor_name
 
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), "Error in Get sensor name Function", {e})
+        frappe.log_error(title="Get Sensor Name Error", message=f"{e}\n{frappe.get_traceback()}")
+        return []
 
 @frappe.whitelist()
 def get_sensor_data(vehicle,sensors):
@@ -80,9 +84,13 @@ def get_sensor_data(vehicle,sensors):
 
         sid = doc.session_id
 
-        if sid == None:
-            sid,gis_id = login()
-            update_session_id("Sensor Monitoring",sid, gis_id)
+        if not sid:
+            sid, gis_id = login()
+            if sid and gis_id:
+                update_session_id("Sensor Monitoring", sid, gis_id)
+            else:
+                frappe.log_error(title="Sensor Monitoring - Login Failed", message="Failed to obtain session ID")
+                return []
 
         vehicle_doc = frappe.get_doc("Vehicle",vehicle)
         sens_ids = [row.id for row in vehicle_doc.custom_sensors if row.sensor_name in sensors]
@@ -107,29 +115,35 @@ def get_sensor_data(vehicle,sensors):
     
         if "error" in data and data["error"] == 1:
             sid, gis_id = login()
-            update_session_id("Sensor Monitoring",sid, gis_id)
-            url = f"https://hst-api.wialon.com/wialon/ajax.html?svc=unit/calc_last_message&params={frappe.as_json(params)}&sid={sid}"
-            req = requests.post(url)
-            data = req.json()
+            if sid and gis_id:
+                update_session_id("Sensor Monitoring", sid, gis_id)
+                url = f"https://hst-api.wialon.com/wialon/ajax.html?svc=unit/calc_last_message&params={frappe.as_json(params)}&sid={sid}"
+                req = requests.post(url)
+                data = req.json()
+            else:
+                return []
 
         final_result = []
-        for k,v in data.items():
-            sens_data = matching_sensors[int(k)]
+        if isinstance(data, dict):
+            for k,v in data.items():
+                if int(k) not in matching_sensors:
+                    continue
+                sens_data = matching_sensors[int(k)]
 
-            if sens_data['type'] == 'custom':
-                json_data = sens_data['json']
-                final_result.append({
-                    "sensor":sens_data['name'],
-                    "value": f"{json_data[str(v)]}" if v != -348201.3876 and str(v) in json_data else "N/A"
-                })
-            else:
-                final_result.append({
-                    "sensor":sens_data['name'],
-                    "value":f"{v} ({sens_data['mode']})" if v != -348201.3876 else "N/A"
-                })
+                if sens_data['type'] == 'custom':
+                    json_data = sens_data['json']
+                    final_result.append({
+                        "sensor":sens_data['name'],
+                        "value": f"{json_data[str(v)]}" if v != -348201.3876 and json_data and str(v) in json_data else "N/A"
+                    })
+                else:
+                    final_result.append({
+                        "sensor":sens_data['name'],
+                        "value":f"{v} ({sens_data['mode']})" if v != -348201.3876 else "N/A"
+                    })
 
         return final_result
 
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), "Error in Get Sensor data function",{e})
-        return()
+        frappe.log_error(title="Get Sensor Data Error", message=f"{e}\n{frappe.get_traceback()}")
+        return []

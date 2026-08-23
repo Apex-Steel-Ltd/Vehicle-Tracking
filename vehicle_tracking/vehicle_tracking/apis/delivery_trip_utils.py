@@ -14,7 +14,7 @@ def get_used_delivery_notes():
         )
         return dn_list
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(),f"Error in Get used delivery note Function-{e}")
+        frappe.log_error(title="Get Used Delivery Notes Error", message=f"{e}\n{frappe.get_traceback()}")
 
 @frappe.whitelist()
 def check_weight_capacity(vehicle,stops):

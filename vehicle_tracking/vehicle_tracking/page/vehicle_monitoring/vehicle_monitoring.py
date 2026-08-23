@@ -47,12 +47,16 @@ def get_location(coords):
     GIS_BASE_URL = "https://geocode-maps.wialon.com/hst-api.wialon.com/gis_geocode"
     GIS_ID = doc.geolocation_id
 
+    data = []
     try:
         url = f"{GIS_BASE_URL}?coords={frappe.as_json(coords)}&flags=1255211008&gis_sid={GIS_ID}"
         result = requests.post(url)
         data = result.json()
+        if not isinstance(data, list):
+            data = []
     except Exception as e:  
-        frappe.log_error(frappe.get_traceback(),f"Error in get location function : {e}")
+        frappe.log_error(title="Get Location Error", message=f"{e}\n{frappe.get_traceback()}")
+        data = []
 
     return data
 
@@ -65,82 +69,88 @@ def get_vehicle_positions():
         sid = doc.session_id
         gis_id = doc.geolocation_id
 
-        if sid == None or gis_id == None:
-            print("None condition")
-            sid,gis_id = login()
-            update_session_id("Vehicle Monitoring",sid,gis_id)
+        if not sid or not gis_id:
+            sid, gis_id = login()
+            if sid and gis_id:
+                update_session_id("Vehicle Monitoring", sid, gis_id)
+            else:
+                frappe.log_error(title="Vehicle Monitoring - Login Failed", message="Failed to obtain valid session ID from Wialon.")
+                return []
 
         vid_list = get_vehicle_ids()
         params = {
-        "spec": {
-            "itemsType": "avl_unit",
-            "propName": "sys_id",
-            "propValueMask": ",".join(str(id) for id in vid_list),
-            "sortType": "sys_name"
-        },
-        "force": 1,
-        "flags": 2098177,
-        "from": 0,
-        "to": 0
-    }
+            "spec": {
+                "itemsType": "avl_unit",
+                "propName": "sys_id",
+                "propValueMask": ",".join(str(id) for id in vid_list),
+                "sortType": "sys_name"
+            },
+            "force": 1,
+            "flags": 2098177,
+            "from": 0,
+            "to": 0
+        }
         url = f"https://hst-api.wialon.com/wialon/ajax.html?svc=core/search_items&params={frappe.as_json(params)}&sid={sid}"
         res = requests.post(url)
         data = res.json()
        
-        if 'error' in data and data['error'] == 1:
-            sid,gis_id = login()
-            update_session_id("Vehicle Monitoring",sid,gis_id)
-            url = f"https://hst-api.wialon.com/wialon/ajax.html?svc=core/search_items&params={frappe.as_json(params)}&sid={sid}"
-            res = requests.post(url)
-            data = res.json()
-        
-        coords = [{'lon': v['pos']['x'], 'lat': v['pos']['y']} for v in data["items"]]
+        if isinstance(data, dict) and data.get('error') == 1:
+            sid, gis_id = login()
+            if sid and gis_id:
+                update_session_id("Vehicle Monitoring", sid, gis_id)
+                url = f"https://hst-api.wialon.com/wialon/ajax.html?svc=core/search_items&params={frappe.as_json(params)}&sid={sid}"
+                res = requests.post(url)
+                data = res.json()
+
+        if not isinstance(data, dict) or "items" not in data:
+            return []
+
+        coords = [{'lon': v['pos']['x'], 'lat': v['pos']['y']} for v in data.get("items", []) if isinstance(v, dict) and "pos" in v]
         address = get_location(coords)
 
         vehicle_data = []
-        for i,loc in zip(data["items"],address):
+        for i, loc in zip(data["items"], address):
+            if not isinstance(i, dict) or "pos" not in i or "nm" not in i:
+                continue
 
             trips = frappe.get_all("Delivery Trip", filters=[
-            {"vehicle":i["nm"]},
-            ["custom_trip_status", "in", ["Scheduled", "In-Transit"]]],
-            fields=["name", "custom_trip_status", "vehicle"],limit_page_length=0)
+                {"vehicle": i["nm"]},
+                ["custom_trip_status", "in", ["Scheduled", "In-Transit"]]],
+                fields=["name", "custom_trip_status", "vehicle"], limit_page_length=0)
 
             if trips:
                 for trip in trips:
                     doc = frappe.get_doc("Delivery Trip", trip["name"])
                     trip["delivery_stops"] = [{
-                        "name":stop.delivery_note,
-                        "customer":stop.customer,
-                        "location":stop.custom_location,
-                        "contact_no": frappe.db.get_value("Delivery Note",stop.delivery_note,"custom_site_contact_person_number"),
-                        "weight": frappe.db.get_value("Delivery Note",stop.delivery_note,"total_net_weight")
+                        "name": stop.delivery_note,
+                        "customer": stop.customer,
+                        "location": stop.custom_location,
+                        "contact_no": frappe.db.get_value("Delivery Note", stop.delivery_note, "custom_site_contact_person_number"),
+                        "weight": frappe.db.get_value("Delivery Note", stop.delivery_note, "total_net_weight")
                         } 
                         for stop in doc.get("delivery_stops")]
 
-            vehicle_doc = frappe.get_doc("Vehicle",i["nm"])
+            vehicle_doc = frappe.get_doc("Vehicle", i["nm"]) if frappe.db.exists("Vehicle", i["nm"]) else None
 
-            if "pos" not in i:
-                continue
-            
             vehicle_data.append({
-                "id": i["id"],
-                "name": i["nm"],
-                "lat": i["pos"]["y"],
-                "lon": i["pos"]["x"],
-                "speed": i["pos"]["s"],
-                "direction": i["pos"]["c"],
-                "conn":"Active" if i["netconn"]==1 else "Not Active", # 1-Active, 0-Not Active 
-                "location":loc,
-                "trips":trips,
-                "driver_name":vehicle_doc.custom_driver_name,
-                "driver_number":vehicle_doc.custom_driver_number
-                })
+                "id": i.get("id"),
+                "name": i.get("nm"),
+                "lat": i["pos"].get("y"),
+                "lon": i["pos"].get("x"),
+                "speed": i["pos"].get("s"),
+                "direction": i["pos"].get("c"),
+                "conn": "Active" if i.get("netconn") == 1 else "Not Active",
+                "location": loc,
+                "trips": trips,
+                "driver_name": vehicle_doc.custom_driver_name if vehicle_doc else None,
+                "driver_number": vehicle_doc.custom_driver_number if vehicle_doc else None
+            })
         
-        # frappe.publish_realtime(event='live_vehicle_positions', message=vehicle_data, user=None)
         return vehicle_data
 
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(),"Error in Get Vehicle Positions Function - Vehicle Monitoring",e)
+        frappe.log_error(title="Get Vehicle Positions Error", message=f"{e}\n{frappe.get_traceback()}")
+        return []
     
 
 

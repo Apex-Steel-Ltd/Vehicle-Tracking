@@ -80,7 +80,7 @@ def get_wialon_notifications():
             send_notification_mail(data['name'],data['text'])
 
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), "Wialon Webhook Error")
+        frappe.log_error(title="Wialon Webhook Error", message=frappe.get_traceback())
         return {"status": "error", "message": str(e)}
     
 
@@ -102,4 +102,4 @@ def send_notification_mail(Notification,message):
         )
     
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), "Send Notification Email Error")
+        frappe.log_error(title="Send Notification Email Error", message=frappe.get_traceback())

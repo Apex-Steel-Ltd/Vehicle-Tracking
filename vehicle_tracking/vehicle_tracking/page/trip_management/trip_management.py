@@ -28,8 +28,7 @@ def update_trip_status(trip_id,status):
         return {"success": True, "trip_id": trip_id, "trip_status":status}
     
     except Exception as e:
-        # logger.error(f"Error in update trip status : {e}",frappe.get_traceback())
-        frappe.log_error(f"Error in update trip status : {e}",frappe.get_traceback())
+        frappe.log_error(title="Update Trip Status Error", message=f"{e}\n{frappe.get_traceback()}")
 
 
 def format_timedelta(delta):
@@ -84,9 +83,7 @@ def calculate_delivery_time(trip_id, delivery_id=None):
         return times
 
     except Exception as e:
-        # logger.error(f"Error calculating delivery times: {e}")
-        # logger.error(traceback.format_exc())
-        frappe.log_error(f"Error in calculating delivery time: {e}",frappe.get_traceback())
+        frappe.log_error(title="Calculate Delivery Time Error", message=f"{e}\n{frappe.get_traceback()}")
         return {}
 
 
@@ -131,9 +128,7 @@ def mark_delivery_completed(delivery_id):
             "time_taken": time_taken
         }
     except Exception as e:
-        # logger.error(f"mark_delivery_completed error: {e}")
-        # logger.error(traceback.format_exc())
-        frappe.log_error(frappe.get_traceback(),f"mark_delivery_completed error: {e}")
+        frappe.log_error(title="Mark Delivery Completed Error", message=f"{e}\n{frappe.get_traceback()}")
         return {"success": False, "error": str(e)}
 
 #######################################################################
@@ -259,10 +254,7 @@ def get_trips_by_vehicle(vehicle_name,trip_status,trip_date=None):
             })
 
     except Exception as e:
-        # logger.error(f"Error in get_trips_by_vehicle: {e}")
-        # logger.error(traceback.format_exc())
-        frappe.log_error(frappe.get_traceback(),f"Error in get_trips_by_vehicle: {e}")
-        # return {}
+        frappe.log_error(title="Get Trips By Vehicle Error", message=f"{e}\n{frappe.get_traceback()}")
         return {"trips": {}, "running": {}}
 
     # return result
@@ -283,7 +275,7 @@ def store_incomplete_delivery_reason(trip_id, pending_deliveries, reason):
                 dn_doc.db_set("custom_reason", reason)
                 dn_doc.db_set("custom_update_datetime", datetime.now())
             except Exception as e:
-                frappe.log_error(f"error in Updating Delivery Note Reason:{e}")
+                frappe.log_error(title="Update Delivery Note Reason Error", message=f"{e}\n{frappe.get_traceback()}")
                 return {"success": False}
 
         frappe.db.set_value(
@@ -300,7 +292,7 @@ def store_incomplete_delivery_reason(trip_id, pending_deliveries, reason):
         return {"success": True}
     
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(),f"Error in store incomplete delivery reason:{e}")
+        frappe.log_error(title="Store Incomplete Delivery Reason Error", message=f"{e}\n{frappe.get_traceback()}")
         return {"success": False}
 
 def get_live_position(vehicle_name):
@@ -344,8 +336,7 @@ def get_live_position(vehicle_name):
             longitude = msg[0]['pos']['x']
     
     except Exception as e:
-        # logger.error(f"Error in get live position function: {e}",traceback.format_exc())
-        frappe.log_error(f"Error in get live position function: {e}",traceback.format_exc())
+        frappe.log_error(title="Get Live Position Error", message=f"{e}\n{traceback.format_exc()}")
     
     return latitude,longitude
 
@@ -374,4 +365,4 @@ def send_delivery_completed_email(delivery_id,trip_id):
         
         # logger.info("EMAIL Sent Successfully for Delivery Complete !!!")
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), "Delivery Email Failed")
+        frappe.log_error(title="Delivery Email Failed", message=frappe.get_traceback())

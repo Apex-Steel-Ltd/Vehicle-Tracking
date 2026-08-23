@@ -107,7 +107,7 @@ def get_route(trip=None, delivery=None, vehicle=None, start=None, end=None):
         return all_points, vehicle_name, driver_details, delivery_details
 
     except Exception as e:
-        frappe.log_error(f"Error fetching route: {e}", "Get Route API")
+        frappe.log_error(title="Get Route API", message=f"Error fetching route: {e}\n{frappe.get_traceback()}")
         return []
 
 

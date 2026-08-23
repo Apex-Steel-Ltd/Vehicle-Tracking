@@ -15,7 +15,7 @@ def update_session(Name,session_id):
         session_doc.save()
         # logger.info(f"{Name} Session ID Updated.")
     except Exception as e:
-        frappe.log_error(f"Error in Update Session Function (Events Management) - {e}")
+        frappe.log_error(title="Error in Update Session Function (Events Management)", message=frappe.get_traceback())
 
 def login():
     try:
@@ -29,7 +29,7 @@ def login():
         return sid
     
     except Exception as e:
-        frappe.log_error(f"Error in Login Function (Events Management) - {e}")
+        frappe.log_error(title="Error in Login Function (Events Management)", message=frappe.get_traceback())
 
 def add_units_session(sid,units,Name):
     try:
@@ -49,7 +49,6 @@ def add_units_session(sid,units,Name):
         if "units" in res:
             pass
             # logger.info(f"Units added successfully into the session : {res}")
-            frappe.log_error(f"Units added successfully into the session : {res}")
 
         if "error" in res and res["error"]==1:
             sid = login()
@@ -58,10 +57,9 @@ def add_units_session(sid,units,Name):
             req = requests.post(url)
             res = req.json()
             # logger.info(f"Units added successfully into the New session : {res} ")
-            frappe.log_error(f"Units added successfully into the New session : {res}")
     
     except Exception as e:
-        frappe.log_error(f"Error in Add units session function (events Management) - {e}")
+        frappe.log_error(title="Error in Add units session function (events Management)", message=frappe.get_traceback())
 
 def events_check_updates(sid):
     try:
@@ -78,7 +76,7 @@ def events_check_updates(sid):
         return res
     
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(),f"Error in events_check_updates. {e}")
+        frappe.log_error(title="Events Check Updates Error", message=f"{e}\n{frappe.get_traceback()}")
         # logger.error(traceback.format_exc())
 
 def ignition_event():

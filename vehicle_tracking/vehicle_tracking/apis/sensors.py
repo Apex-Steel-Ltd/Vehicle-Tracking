@@ -8,7 +8,10 @@ from vehicle_tracking.vehicle_tracking.apis.common_utils import login
 def get_sensor_details():
     try:
 
-        sid = login()
+        sid, gis_id = login()
+        if not sid:
+            frappe.log_error(title="Sensor Details - Login Failed", message="Failed to obtain session ID")
+            return
         params = {
             "spec": {
                 "itemsType": "avl_unit",
@@ -44,6 +47,6 @@ def get_sensor_details():
 
             # print(f"====>>>> Sensor details Inserted : {d['nm']}")
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), f"Error in get sensor details Function, {e}")
+        frappe.log_error(title="Get Sensor Details Error", message=f"{e}\n{frappe.get_traceback()}")
 
 

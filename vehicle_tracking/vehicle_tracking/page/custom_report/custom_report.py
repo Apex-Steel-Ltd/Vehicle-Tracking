@@ -36,7 +36,7 @@ def get_resource_details():
                     doc.save()
     
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), f"Error in get resource details Function, {e}")
+        frappe.log_error(title="Get Resource Details Error", message=f"{e}\n{frappe.get_traceback()}")
 
 
 @frappe.whitelist()
@@ -54,10 +54,11 @@ def get_report_result(resource,template,unit,start,end):
         sid = doc.session_id
 
         print(f"sid = {sid}")
-        if sid == None:
+        if not sid:
             print("IFFFF")
             sid,gis_id = login()
-            update_session_id("Report Execution",sid,gis_id)
+            if sid and gis_id:
+                update_session_id("Report Execution",sid,gis_id)
         
         params = {
                 "reportResourceId": frappe.db.get_value("Resources", resource, "resource_id"),
@@ -105,7 +106,7 @@ def get_report_result(resource,template,unit,start,end):
         return result
     except Exception as e:
         print(f"=>>>> ERROR : {e}")
-        frappe.log_error(frappe.get_traceback(), f"Error in get report result Function, {e}")
+        frappe.log_error(title="Get Report Result Error", message=f"{e}\n{frappe.get_traceback()}")
 
 
 @frappe.whitelist()
@@ -123,7 +124,7 @@ def clean_up_result():
         #     frappe.log_error("Report Cleared successfully")
         return data
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), f"Error in get clean up result Function, {e}")
+        frappe.log_error(title="Clean Up Result Error", message=f"{e}\n{frappe.get_traceback()}")
 
 
 def get_result_rows(sid,result):
@@ -151,4 +152,4 @@ def get_result_rows(sid,result):
         return result
 
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), f"Error in get result row Function, {e}")
+        frappe.log_error(title="Get Result Rows Error", message=f"{e}\n{frappe.get_traceback()}")

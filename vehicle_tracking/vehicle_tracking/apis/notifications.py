@@ -8,8 +8,9 @@ from vehicle_tracking.vehicle_tracking.apis.common_utils import login, update_se
 
 def update_data_flags():
     try:
-        sid,gis_id = login()
-        update_session_id("notification",sid,gis_id)
+        sid, gis_id = login()
+        if sid and gis_id:
+            update_session_id("notification",sid,gis_id)
 
         Settings = frappe.get_single("Vehicle Tracking Settings")
         WIALON_BASE_URL = Settings.wialon_base_url
@@ -27,7 +28,7 @@ def update_data_flags():
             return sid
 
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), f"Error in Update Data Flag Function, {e}")
+        frappe.log_error(title="Update Data Flag Error", message=f"{e}\n{frappe.get_traceback()}")
 
 @frappe.whitelist()
 def get_notifications():
@@ -70,7 +71,7 @@ def get_notifications():
         return result
     
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), f"Error in get notifications Function, {e}")
+        frappe.log_error(title="Get Notifications Error", message=f"{e}\n{frappe.get_traceback()}")
 
     
 
