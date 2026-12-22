@@ -1,455 +1,266 @@
-frappe.pages['delivery-routes'].on_page_load = function(wrapper) {
-    var page = frappe.ui.make_app_page({
+frappe.pages['delivery-routes'].on_page_load = function (wrapper) {
+    // Leaflet is pinned and loaded here so the page does not depend on its .html template.
+    if (window.L) return dr_build_page(wrapper);
+    frappe.require([
+        'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
+        'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'
+    ], () => dr_build_page(wrapper));
+};
+
+function dr_build_page(wrapper) {
+    const METHOD = 'vehicle_tracking.vehicle_tracking.page.delivery_routes.delivery_routes.get_route';
+    const esc = (v) => frappe.utils.escape_html(v == null ? '' : String(v));
+
+    const page = frappe.ui.make_app_page({
         parent: wrapper,
-        title: 'Delivery Route',
+        title: __('Delivery Route'),
         single_column: true
     });
+    const $main = $(page.main);   // scope all lookups to this page (ids repeat across pages)
+    $(frappe.render_template('delivery_routes', {})).appendTo(page.main);
 
-    // Render template container
-    $(frappe.render_template("delivery_routes", {})).appendTo(page.main);
-
-    // Add checkboxes for mode selection
-    let $modeSelection = $(`
-        <div style="margin-bottom: 15px;">
-            <label><input type="radio" name="result-mode" value="trip" checked> Select Delivery Trip</label>
-            &nbsp;&nbsp;
-            <label><input type="radio" name="result-mode" value="delivery"> Select Delivery Note</label>
-            &nbsp;&nbsp;
-            <label><input type="radio" name="result-mode" value="vehicle"> Select Vehicle</label>
-        </div>
-        <div id="mode-input-container"></div>
-        <div id="trip-results-container"></div>
+    $main.find('#delivery-select-container').html(`
+        <label><input type="radio" name="result-mode" value="trip" checked> ${__('Delivery Trip')}</label>
+        <label><input type="radio" name="result-mode" value="delivery"> ${__('Delivery Note')}</label>
+        <label><input type="radio" name="result-mode" value="vehicle"> ${__('Vehicle')}</label>
     `);
 
-    $("#delivery-select-container").html($modeSelection);
+    let current = null;   // the map currently on screen: { map, stop }
 
-    // Load default mode
-    loadTripMode();
-
-    // Handle mode change
-    $("input[name='result-mode']").on("change", function() {
-        $("#trip-results-container").empty(); // clear previous map
-        let selected = $(this).val();
-        if (selected === "trip") {
-            loadTripMode();
-        } else if (selected === "delivery") {
-            loadDelivery();
-        } else {
-            loadVehicleMode();
+    function clear_results() {
+        if (current) {
+            current.stop();
+            current.map.remove();
+            current = null;
         }
+        $main.find('#trip-results-container').empty();
+    }
+
+    // Stop playback timers if this page is removed from the DOM.
+    $(wrapper).on('page:destroy', clear_results);
+
+    load_trip_mode();
+    $main.find('input[name="result-mode"]').on('change', function () {
+        clear_results();
+        const mode = $(this).val();
+        if (mode === 'trip') load_trip_mode();
+        else if (mode === 'delivery') load_delivery_mode();
+        else load_vehicle_mode();
     });
 
-    // ===== FUNCTIONS =====
-    function loadTripMode() {
-        $("#mode-input-container").empty();
-
-        let $tripFieldWrapper = $('<div></div>');
-        $("#mode-input-container").append($tripFieldWrapper);
-
-        let tripControl = frappe.ui.form.make_control({
-            parent: $tripFieldWrapper,
+    // ---------- Input modes ----------
+    function make_link(label, doctype, filters, onselect) {
+        const $input = $main.find('#mode-input-container').empty().append('<div></div>').children().first();
+        const control = frappe.ui.form.make_control({
+            parent: $input,
             df: {
                 fieldtype: 'Link',
-                label: 'Delivery Trip',
-                fieldname: 'delivery_trip',
-                options: 'Delivery Trip',
-                placeholder: 'Search Delivery Trip',
-                get_query: function () {
-                    return {
-                        filters: {
-                            docstatus: 1,
-                            custom_trip_status: 'Completed'
-                        }
-                    };
-                },
+                label: label,
+                fieldname: doctype.toLowerCase().replace(/ /g, '_'),
+                options: doctype,
+                placeholder: __('Search {0}', [label]),
+                get_query: () => ({ filters: filters }),
                 onchange: function () {
-                    $("#trip-results-container").empty();
-
-                    let selectedTrip = tripControl.get_value();
-                    if (selectedTrip) {
-                        getRoute({ trip: selectedTrip });
-                    }
+                    clear_results();
+                    const value = control.get_value();
+                    if (value) onselect(value);
                 }
             },
             render_input: true
         });
     }
 
-    function loadDelivery() {
-        $("#mode-input-container").empty();
-
-        let $deliveryFieldWrapper = $('<div></div>');
-        $("#mode-input-container").append($deliveryFieldWrapper);
-
-        let deliverycontrol = frappe.ui.form.make_control({
-            parent: $deliveryFieldWrapper,
-            df: {
-                fieldtype: 'Link',
-                label: 'Delivery Note',
-                fieldname: 'delivery_note',
-                options: 'Delivery Note',
-                placeholder: 'Search Delivery Note',
-                get_query: function () {
-                    return {
-                        filters: {
-                            docstatus: 1,
-                            custom_delivery_status: 'Completed'
-                        }
-                    };
-                },
-                onchange: function () {
-                    $("#trip-results-container").empty();
-
-                    let selectedDelivery = deliverycontrol.get_value();
-                    if (selectedDelivery) {
-                        getRoute({ delivery: selectedDelivery });
-                    }
-                }
-            },
-            render_input: true
-        });
+    function load_trip_mode() {
+        // In-Transit trips can be replayed up to "now"; completed ones up to their end time.
+        make_link(__('Delivery Trip'), 'Delivery Trip',
+            { docstatus: 1, custom_trip_status: ['in', ['In-Transit', 'Completed']] },
+            (trip) => get_route({ trip: trip }));
     }
 
-    function setDefaultDates() {
-    let today = new Date();
-    let yyyy = today.getFullYear();
-    let mm = String(today.getMonth() + 1).padStart(2, '0'); // Months start at 0
-    let dd = String(today.getDate()).padStart(2, '0');
-
-    // From Date = today 00:00
-    let fromDate = `${yyyy}-${mm}-${dd}T00:00`;
-    // To Date = today 23:59
-    let toDate = `${yyyy}-${mm}-${dd}T23:59`;
-
-    return { fromDate, toDate }; // return values instead of directly setting
+    function load_delivery_mode() {
+        make_link(__('Delivery Note'), 'Delivery Note',
+            { docstatus: 1, custom_delivery_status: 'Completed' },
+            (delivery) => get_route({ delivery: delivery }));
     }
 
-    function loadVehicleMode() {
-        let $inputs = $(`
-            <div>
-                <select id="vehicle-select" class="form-control" style="margin-bottom:10px;">
-                    <option value="">Select Vehicle</option>
-                </select>
-                <input type="datetime-local" id="start-dt" class="form-control" style="margin-bottom:10px;">
-                <input type="datetime-local" id="end-dt" class="form-control" style="margin-bottom:10px;">
-                <button class="btn btn-primary" id="vehicle-submit">Get Route</button>
-            </div>
+    function default_range() {
+        const d = new Date();
+        const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        return { from: `${day}T00:00`, to: `${day}T23:59` };
+    }
+
+    function load_vehicle_mode() {
+        const range = default_range();
+        $main.find('#mode-input-container').html(`
+            <label class="control-label">${__('Vehicle')}</label>
+            <select id="vehicle-select" class="form-control"><option value="">${__('Select Vehicle')}</option></select>
+            <label class="control-label">${__('From')}</label>
+            <input type="datetime-local" id="start-dt" class="form-control" value="${range.from}">
+            <label class="control-label">${__('To')}</label>
+            <input type="datetime-local" id="end-dt" class="form-control" value="${range.to}">
+            <button class="btn btn-primary btn-sm" id="vehicle-submit">${__('Get Route')}</button>
         `);
 
-        $("#mode-input-container").html($inputs);
-
-        const { fromDate, toDate } = setDefaultDates();
-        $("#start-dt").val(fromDate);
-        $("#end-dt").val(toDate);
-
         frappe.call({
-            method: "frappe.client.get_list",
-            args: {
-                doctype: "Vehicle",
-                fields: ["name"],
-                limit_page_length: 1000
-            },
-            callback: function(r) {
-                if (r.message && r.message.length) {
-                    r.message.forEach(v => {
-                        $("#vehicle-select").append(`<option value="${v.name}">${v.name}</option>`);
-                    });
-                }
+            method: 'frappe.client.get_list',
+            args: { doctype: 'Vehicle', fields: ['name'], limit_page_length: 0 },
+            callback: function (r) {
+                (r.message || []).forEach(v => {
+                    $main.find('#vehicle-select').append(`<option value="${esc(v.name)}">${esc(v.name)}</option>`);
+                });
             }
         });
 
-        $("#vehicle-submit").on("click", function() {
-            $("#trip-results-container").empty(); // clear previous map
-            let vehicle = $("#vehicle-select").val();
-            let start = $("#start-dt").val();
-            let end = $("#end-dt").val();
+        $main.find('#vehicle-submit').on('click', function () {
+            const vehicle = $main.find('#vehicle-select').val();
+            // Send exact Unix seconds: the browser knows the user's timezone, the server does not.
+            const start = Math.floor(new Date($main.find('#start-dt').val()).getTime() / 1000);
+            const end = Math.floor(new Date($main.find('#end-dt').val()).getTime() / 1000);
 
-            if (!vehicle || !start || !end) {
-                frappe.msgprint("Please select vehicle, start and end datetime");
+            if (!vehicle || isNaN(start) || isNaN(end)) {
+                frappe.msgprint(__('Please select a vehicle, a start and an end date/time'));
                 return;
             }
-
-            getRoute({ vehicle: vehicle, start: start, end: end });
+            if (start >= end) {
+                frappe.msgprint(__('The start time must be before the end time'));
+                return;
+            }
+            clear_results();
+            get_route({ vehicle: vehicle, start: start, end: end });
         });
     }
 
-    // ===== API Call =====
-    function getRoute(args) {
+    // ---------- Data ----------
+    function get_route(args) {
+        $main.find('#trip-results-container').html(`<p class="text-muted">${__('Loading route...')}</p>`);
         frappe.call({
-            method: "vehicle_tracking.vehicle_tracking.page.delivery_routes.delivery_routes.get_route",
+            method: METHOD,
             args: args,
-            callback: function(r) {
-                if (r.message && Array.isArray(r.message) && r.message.length) {
-                
-                const routePoints = r.message[0];   // first element: list of route points
-                const vehicleName = r.message[1];  // second element: vehicle name
-                const driverDetails = r.message[2];
-                const deliveryDetails = r.message[3];
-
-                // if routePoints list is empty, show message and stop
-                if (!routePoints || routePoints.length === 0) {
-                    $("#trip-results-container").text("No Route Available");
-                    $("#map").hide();   // hide map if it was visible
+            callback: function (r) {
+                const msg = r.message;
+                if (!Array.isArray(msg) || !msg[0] || !msg[0].length) {
+                    $main.find('#trip-results-container').html(`<p class="text-muted">${__('No Route Available')}</p>`);
                     return;
                 }
+                render_route(msg[0], msg[1], msg[2], msg[3] || []);
+            },
+            error: () => $main.find('#trip-results-container').empty()
+        });
+    }
 
-                // valid route points found
-                $("#map").show();
-                renderTrips(routePoints, vehicleName, driverDetails, deliveryDetails);
-            } else {
-                $("#trip-results-container").text("No Route Available");
-                $("#map").hide();
+    // ---------- Map + playback ----------
+    function popup_html(vehicleName, driver, deliveries) {
+        if (!vehicleName) return '';
+        let html = `<div style="font-size:12px; line-height:1.5; width:260px;">
+            <h4 style="margin:0 0 6px; font-size:12px;">${esc(vehicleName)}</h4>
+            <h4 style="margin:0 0 6px; font-size:12px;">${__('Driver Details')}</h4>
+            <div style="margin-bottom:6px;"><i class="fa fa-user-circle"></i> ${esc(driver && driver[0])}<br>${esc(driver && driver[1])}</div>`;
+        if (deliveries && deliveries.length) {
+            const th = 'padding:4px 6px; border:1px solid #ddd; background:#f2f2f2; text-align:left;';
+            const td = 'padding:4px 6px; border:1px solid #ddd;';
+            html += `<h4 style="margin:0 0 6px; font-size:12px;">${__('Delivery Details')}</h4>
+                <table style="width:100%; border-collapse:collapse;">
+                    <thead><tr><th style="${th}">${__('Delivery ID')}</th><th style="${th}">${__('Customer Name')}</th><th style="${th}">${__('Customer Number')}</th></tr></thead>
+                    <tbody>${deliveries.map(d => `<tr><td style="${td}">${esc(d[0])}</td><td style="${td}">${esc(d[1])}</td><td style="${td}">${esc(d[2])}</td></tr>`).join('')}</tbody>
+                </table>`;
+        }
+        return html + '</div>';
+    }
+
+    function render_route(points, vehicleName, driver, deliveries) {
+        $main.find('#trip-results-container').html(`
+            <div class="vt-summary">${esc(vehicleName)} &middot; ${points.length} ${__('GPS points')}</div>
+            <div id="trip-map"></div>
+        `);
+
+        const map = L.map($main.find('#trip-map')[0]);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '&copy; OpenStreetMap contributors'
+        }).addTo(map);
+
+        const latlngs = points.map(p => [p[0], p[1]]);
+        const line = L.polyline(latlngs, { color: 'blue', weight: 3, opacity: 0.8 }).addTo(map);
+        map.fitBounds(line.getBounds(), { padding: [30, 30] });
+
+        L.circleMarker(latlngs[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#28a745', fillOpacity: 1 })
+            .addTo(map).bindTooltip(__('Start'));
+        L.circleMarker(latlngs[latlngs.length - 1], { radius: 7, color: '#fff', weight: 2, fillColor: '#dc3545', fillOpacity: 1 })
+            .addTo(map).bindTooltip(__('End'));
+
+        const marker = L.marker(latlngs[0]).addTo(map);
+        const popup = popup_html(vehicleName, driver, deliveries);
+        if (popup) marker.bindPopup(popup).openPopup();
+
+        // Playback state. A long route is played in strides so that a whole route
+        // takes about a minute at 1x, however many GPS points it has.
+        const last = latlngs.length - 1;
+        const stride = Math.max(1, Math.ceil(latlngs.length / 600));
+        let index = 0;
+        let factor = 1;
+        let timer = null;
+        let slider, playBtn, label;
+
+        function show(i) {
+            index = Math.min(Math.max(i, 0), last);
+            marker.setLatLng(latlngs[index]);
+            if (slider) slider.value = index;
+            if (label) label.textContent = `${index + 1} / ${latlngs.length}`;
+        }
+        function stop() {
+            if (timer) clearInterval(timer);
+            timer = null;
+            if (playBtn) playBtn.innerHTML = '&#9654;';
+        }
+        function play() {
+            if (index >= last) show(0);                       // replay from the start
+            playBtn.innerHTML = '&#9208;';
+            timer = setInterval(function () {
+                show(index + stride);
+                if (index >= last) stop();
+            }, 100 / factor);
+        }
+        function toggle() { timer ? stop() : play(); }
+
+        const Player = L.Control.extend({
+            options: { position: 'topright' },
+            onAdd: function () {
+                const box = L.DomUtil.create('div', 'leaflet-bar leaflet-control');
+                box.style.cssText = 'background:#fff; padding:8px; width:300px; font-size:13px; box-shadow:0 2px 6px rgba(0,0,0,.3);';
+                box.innerHTML = `
+                    <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
+                        <b>${__('Playback')}</b><span class="vt-pos" style="color:#666;"></span>
+                    </div>
+                    <input type="range" class="vt-slider" min="0" max="${last}" value="0" style="width:100%; margin-bottom:5px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <button type="button" class="vt-back" title="${__('Step back')}">&#9198;</button>
+                        <button type="button" class="vt-play" title="${__('Play / pause')}">&#9654;</button>
+                        <button type="button" class="vt-fwd" title="${__('Step forward')}">&#9197;</button>
+                        <select class="vt-speed">
+                            <option value="1">1x</option><option value="2">2x</option>
+                            <option value="5">5x</option><option value="10">10x</option>
+                        </select>
+                    </div>`;
+                slider = box.querySelector('.vt-slider');
+                playBtn = box.querySelector('.vt-play');
+                label = box.querySelector('.vt-pos');
+
+                L.DomEvent.disableClickPropagation(box);
+                L.DomEvent.disableScrollPropagation(box);
+                L.DomEvent.on(slider, 'input', () => show(parseInt(slider.value, 10)));
+                L.DomEvent.on(playBtn, 'click', toggle);
+                L.DomEvent.on(box.querySelector('.vt-back'), 'click', () => show(index - 1));
+                L.DomEvent.on(box.querySelector('.vt-fwd'), 'click', () => show(index + 1));
+                L.DomEvent.on(box.querySelector('.vt-speed'), 'change', function () {
+                    factor = parseInt(this.value, 10);
+                    if (timer) { stop(); play(); }            // apply the new speed immediately
+                });
+                return box;
             }
-        }
         });
+        map.addControl(new Player());
+        show(0);
+
+        current = { map: map, stop: stop };
     }
-
-
-    function renderTrips(points, vehicle_name=null, driver_details=null,deliveryDetails=null) {
-    $("#trip-results-container").html(`
-        <div id="trip-map" style="height: 800px; width: 100%;"></div>
-    `);
-    
-    // let vehicle = $("#vehicle-select").val();
-
-    var map = L.map('trip-map').setView(points[0], 12);
-
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap contributors'
-    }).addTo(map);
-
-    var latlngs = points.map(p => [p[0], p[1]]);
-    var polyline = L.polyline(latlngs, { color: 'blue', weight: 3, opacity: 0.8 }).addTo(map);
-
-    map.fitBounds(polyline.getBounds());
-
-    // ===== PLAYBACK VARIABLES =====
-    var playbackMarker = L.marker(latlngs[0]).addTo(map);
-    var index = 0;
-    var playing = false;
-    var intervalId = null;
-    var speed = 500; // default 1x (ms per step)
-
-    if (vehicle_name && driver_details && deliveryDetails.length >0) {
-        let deliveryHTML = `
-        <table style="width: 100%; border-collapse: collapse; font-size: 12px; color: #555; margin-top: 6px;">
-            <thead>
-                <tr>
-                    <th style="padding: 4px 6px; border: 1px solid #ddd; background: #f2f2f2; text-align: left;">Delivery ID</th>
-                    <th style="padding: 4px 6px; border: 1px solid #ddd; background: #f2f2f2; text-align: left;">Customer Name</th>
-                    <th style="padding: 4px 6px; border: 1px solid #ddd; background: #f2f2f2; text-align: left;">Customer Number</th>
-                </tr>
-            </thead>
-            <tbody>
-        `;
-
-        deliveryDetails.forEach((item) => {
-            deliveryHTML += `
-                <tr>
-                    <td style="padding: 4px 6px; border: 1px solid #ddd;">${item[0]}</td>
-                    <td style="padding: 4px 6px; border: 1px solid #ddd;">${item[1]}</td>
-                    <td style="padding: 4px 6px; border: 1px solid #ddd;">${item[2]}</td>
-                </tr>`;
-        });
-
-        deliveryHTML += `
-                </tbody>
-            </table>
-        `;
-        // Popup content
-
-        var popupContent = `
-            <div style="font-family: Arial, sans-serif; font-size: 10px; line-height: 1.5; width: 260px;">   
-                <h4 style="margin: 0 0 8px; font-size: 12px; font-weight: bold; color: #333;">${vehicle_name}</h4>
-                <h4 style="margin: 0 0 8px; font-size: 12px; font-weight: bold; color: #333;">Driver Details</h4>
-                <div style="margin-bottom: 6px; font-size: 12px; color: #555;">
-                <i class="fa fa-user-circle"></i> ${driver_details[0]}<br>
-                ${driver_details[1]}
-                </div>
-                <h4 style="margin: 0 0 8px; font-size: 12px; font-weight: bold; color: #333;">Delivery Details</h4>
-                ${deliveryHTML}  
-            </div>`;
-            playbackMarker.bindPopup(popupContent).openPopup();
-        } 
-    
-        else if (vehicle_name && driver_details){
-            var popupContent = `
-            <div style="font-family: Arial, sans-serif; font-size: 10px; line-height: 1.5; width: 260px;">   
-                <h4 style="margin: 0 0 8px; font-size: 12px; font-weight: bold; color: #333;">${vehicle_name}</h4>
-                <h4 style="margin: 0 0 8px; font-size: 12px; font-weight: bold; color: #333;">Driver Details</h4>
-                <div style="margin-bottom: 6px; font-size: 12px; color: #555;">
-                <i class="fa fa-user-circle"></i> ${driver_details[0]}<br>
-                ${driver_details[1]}
-                </div>
-            </div>`;
-            playbackMarker.bindPopup(popupContent).openPopup();
-        }
-
-    // if (vehicle_name && driver_details) {
-
-        // var popupContent = `
-        //                 <div style="font-family: Arial, sans-serif; font-size: 10px; line-height: 1.5; width: 260px;">   
-        //                     <h4 style="margin: 0 0 8px; font-size: 12px; font-weight: bold; color: #333;">${vehicle_name}</h4>
-        //                     <h4 style="margin: 0 0 8px; font-size: 12px; font-weight: bold; color: #333;">Driver Details</h4>
-        //                     <div style="margin-bottom: 6px; font-size: 12px; color: #555;">
-        //                     <i class="fa fa-user-circle"></i> ${driver_details[0]}<br>
-        //                     ${driver_details[1]}
-        //                     </div>
-        //                     <h4 style="margin: 0 0 8px; font-size: 12px; font-weight: bold; color: #333;">Delivery Details</h4>     
-        //                 </div>`;
-
-    //     playbackMarker.bindPopup(popupContent).openPopup();}
-
-    // ====== UPDATE MARKER FUNCTION ======
-    function updateMarkerPosition(i) {
-        if (i >= 0 && i < latlngs.length) {
-            playbackMarker.setLatLng(latlngs[i]);
-            // if (vehicle_name) {
-            //     playbackMarker.bindPopup(`<b>Vehicle:</b> ${vehicle_name}`).openPopup();
-            // }
-            sliderInput.value = i;
-        }
-    }
-
-    function togglePlayback() {
-        if (!playing) {
-            playing = true;
-            playBtn.innerHTML = "⏸"; // pause icon
-            intervalId = setInterval(() => {
-                if (index < latlngs.length - 1) {
-                    updateMarkerPosition(index);
-                    index++;
-                } else {
-                    clearInterval(intervalId);
-                    playing = false;
-                    playBtn.innerHTML = "▶";
-                }
-            }, speed);
-        } else {
-            playing = false;
-            playBtn.innerHTML = "▶";
-            clearInterval(intervalId);
-        }
-    }
-
-    function stepForward() {
-        if (index < latlngs.length - 1) {
-            index++;
-            updateMarkerPosition(index);
-        }
-    }
-
-    function stepBackward() {
-        if (index > 0) {
-            index--;
-            updateMarkerPosition(index);
-        }
-    }
-
-    // ===== CUSTOM PLAYER CONTROL =====
-    var PlayerControl = L.Control.extend({
-        options: { position: 'topright' },
-        onAdd: function () {
-            var container = L.DomUtil.create('div', 'leaflet-bar leaflet-control leaflet-control-custom');
-            container.style.background = "#fff";
-            container.style.padding = "8px";
-            container.style.width = "320px";
-            container.style.fontSize = "13px";
-            container.style.boxShadow = "0 2px 6px rgba(0,0,0,0.3)";
-
-            // Vehicle name
-            var title = L.DomUtil.create('div', '', container);
-            // title.innerHTML = `<b>${vehicle}</b>`;
-            title.innerHTML = `<b>PlayBack</b>`;
-            title.style.marginBottom = "5px";
-
-            // Slider
-            sliderInput = L.DomUtil.create('input', '', container);
-            sliderInput.type = "range";
-            sliderInput.min = 0;
-            sliderInput.max = latlngs.length - 1;
-            sliderInput.value = 0;
-            sliderInput.style.width = "100%";
-            sliderInput.style.marginBottom = "5px";
-
-            L.DomEvent.on(sliderInput, 'input', function () {
-                index = parseInt(sliderInput.value);
-                updateMarkerPosition(index);
-            });
-
-            // Controls row
-            var controls = L.DomUtil.create('div', '', container);
-            controls.style.display = "flex";
-            controls.style.justifyContent = "space-between";
-            controls.style.alignItems = "center";
-
-            // Backward button
-            var backBtn = L.DomUtil.create('button', '', controls);
-            backBtn.innerHTML = "⏮";
-            backBtn.style.margin = "2px";
-
-            // Play button
-            playBtn = L.DomUtil.create('button', '', controls);
-            playBtn.innerHTML = "▶";
-            playBtn.style.margin = "2px";
-
-            // Forward button
-            var fwdBtn = L.DomUtil.create('button', '', controls);
-            fwdBtn.innerHTML = "⏭";
-            fwdBtn.style.margin = "2px";
-
-            // Speed select
-            var speedSelect = L.DomUtil.create('select', '', controls);
-            ["1x","2x","5x","10x"].forEach(v=>{
-                let opt = document.createElement("option");
-                opt.value = v;
-                opt.text = v;
-                speedSelect.appendChild(opt);
-            });
-            speedSelect.value = "1x";
-
-            // Event bindings
-            L.DomEvent.on(playBtn, 'click', function (e) {
-                L.DomEvent.stopPropagation(e);
-                L.DomEvent.preventDefault(e);
-                togglePlayback();
-            });
-
-            L.DomEvent.on(backBtn, 'click', function (e) {
-                L.DomEvent.stopPropagation(e);
-                L.DomEvent.preventDefault(e);
-                stepBackward();
-            });
-
-            L.DomEvent.on(fwdBtn, 'click', function (e) {
-                L.DomEvent.stopPropagation(e);
-                L.DomEvent.preventDefault(e);
-                stepForward();
-            });
-
-            L.DomEvent.on(speedSelect, 'change', function () {
-                let val = speedSelect.value.replace("x","");
-                let factor = parseInt(val);
-                speed = 500 / factor; // faster playback
-                if (playing) {
-                    clearInterval(intervalId);
-                    intervalId = setInterval(() => {
-                        if (index < latlngs.length - 1) {
-                            updateMarkerPosition(index);
-                            index++;
-                        } else {
-                            clearInterval(intervalId);
-                            playing = false;
-                            playBtn.innerHTML = "▶";
-                        }
-                    }, speed);
-                }
-            });
-
-            return container;
-        }
-    });
-    map.addControl(new PlayerControl());
 }
-
-};

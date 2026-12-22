@@ -1,5 +1,6 @@
 import frappe
 import requests
+from frappe import _
 import json
 from vehicle_tracking.vehicle_tracking.apis.common_utils import login, update_session_id
 
@@ -49,87 +50,95 @@ def get_sensor_details():
 @frappe.whitelist()
 def get_sensor_names(vehicle):
     try:
-
-        doc = frappe.get_doc("Vehicle",vehicle)
-
-        sensor_data = doc.custom_sensors
-        sensor_name = [row.sensor_name for row in sensor_data]
-
-        return sensor_name
+        doc = frappe.get_doc("Vehicle", vehicle)
+        return [row.sensor_name for row in doc.custom_sensors]
 
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), "Error in Get sensor name Function", {e})
+        frappe.log_error(frappe.get_traceback(), f"Error in Get sensor name Function: {e}")
+        frappe.throw(_("Could not load the sensors for {0}.").format(vehicle))
+
+
+def _get_sensor_session():
+    """Return the stored Wialon session id for this page, logging in if there is none."""
+    if not frappe.db.exists("Sessions Management", "Sensor Monitoring"):
+        frappe.get_doc({
+            "doctype": "Sessions Management",
+            "session_name": "Sensor Monitoring",
+        }).insert(ignore_permissions=True)
+
+    sid = frappe.db.get_value("Sessions Management", "Sensor Monitoring", "session_id")
+    if not sid:
+        sid, gis_id = login()
+        update_session_id("Sensor Monitoring", sid, gis_id)
+    return sid
+
+
+def _calc_last_message(sid, params):
+    url = f"https://hst-api.wialon.com/wialon/ajax.html?svc=unit/calc_last_message&params={frappe.as_json(params)}&sid={sid}"
+    return requests.post(url, timeout=30).json()
+
 
 @frappe.whitelist()
-def get_sensor_data(vehicle,sensors):
+def get_sensor_data(vehicle, sensors):
     try:
-        existing = frappe.get_all("Sessions Management", filters={"session_name": "Sensor Monitoring"}, limit_page_length=1)
+        # The browser sends the list as a JSON string; parse it so names are matched
+        # exactly ("Fuel" must not also match "Fuel Level").
+        sensors = frappe.parse_json(sensors) or []
+        if isinstance(sensors, str):
+            sensors = [sensors]
 
-        if not existing:
-            new_doc = frappe.get_doc({
-                "doctype": "Sessions Management",
-                "session_name": "Sensor Monitoring"
-            })
-            new_doc.insert(ignore_permissions=True)
-            new_doc.save()
-            doc = frappe.get_doc("Sessions Management","Sensor Monitoring")
-            
-        else:
-            print("already there")
-            doc = frappe.get_doc("Sessions Management","Sensor Monitoring")
+        vehicle_doc = frappe.get_doc("Vehicle", vehicle)
+        selected = [row for row in vehicle_doc.custom_sensors if row.sensor_name in sensors]
+        if not selected:
+            return []
 
-        sid = doc.session_id
-
-        if sid == None:
-            sid,gis_id = login()
-            update_session_id("Sensor Monitoring",sid, gis_id)
-
-        vehicle_doc = frappe.get_doc("Vehicle",vehicle)
-        sens_ids = [row.id for row in vehicle_doc.custom_sensors if row.sensor_name in sensors]
         matching_sensors = {
-            row.id:
-            {"name": row.sensor_name,
-            "type": row.type,
-            "mode": row.mode,
-            "json": json.loads(row.custom_json) if row.custom_json != None else None,
+            row.id: {
+                "name": row.sensor_name,
+                "type": row.type,
+                "mode": row.mode,
+                "json": json.loads(row.custom_json) if row.custom_json else None,
             }
-        for row in vehicle_doc.custom_sensors if row.sensor_name in sensors}
-
-        params = {
-                "unitId": vehicle_doc.custom_vehicle_id,
-                "sensors": sens_ids
+            for row in selected
         }
 
-        url = f"https://hst-api.wialon.com/wialon/ajax.html?svc=unit/calc_last_message&params={frappe.as_json(params)}&sid={sid}"
+        params = {
+            "unitId": vehicle_doc.custom_vehicle_id,
+            "sensors": [row.id for row in selected],
+        }
 
-        req = requests.post(url)
-        data = req.json()
-    
-        if "error" in data and data["error"] == 1:
+        sid = _get_sensor_session()
+        data = _calc_last_message(sid, params)
+
+        if isinstance(data, dict) and data.get("error") == 1:  # session expired
             sid, gis_id = login()
-            update_session_id("Sensor Monitoring",sid, gis_id)
-            url = f"https://hst-api.wialon.com/wialon/ajax.html?svc=unit/calc_last_message&params={frappe.as_json(params)}&sid={sid}"
-            req = requests.post(url)
-            data = req.json()
+            update_session_id("Sensor Monitoring", sid, gis_id)
+            data = _calc_last_message(sid, params)
+
+        if not isinstance(data, dict) or "error" in data:
+            frappe.throw(_("Wialon could not return the sensor values."))
 
         final_result = []
-        for k,v in data.items():
-            sens_data = matching_sensors[int(k)]
+        for k, v in data.items():
+            sens_data = matching_sensors.get(int(k))
+            if not sens_data:
+                continue
 
-            if sens_data['type'] == 'custom':
-                json_data = sens_data['json']
-                final_result.append({
-                    "sensor":sens_data['name'],
-                    "value": f"{json_data[str(v)]}" if v != -348201.3876 and str(v) in json_data else "N/A"
-                })
+            no_value = v == -348201.3876  # Wialon's "no data" marker
+
+            if sens_data["type"] == "custom":
+                labels = sens_data["json"] or {}
+                key = str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
+                value = labels.get(key, "N/A") if not no_value else "N/A"
             else:
-                final_result.append({
-                    "sensor":sens_data['name'],
-                    "value":f"{v} ({sens_data['mode']})" if v != -348201.3876 else "N/A"
-                })
+                value = f"{v} ({sens_data['mode']})" if not no_value else "N/A"
+
+            final_result.append({"sensor": sens_data["name"], "value": value})
 
         return final_result
 
+    except frappe.ValidationError:
+        raise
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), "Error in Get Sensor data function",{e})
-        return()
+        frappe.log_error(frappe.get_traceback(), f"Error in Get Sensor data function: {e}")
+        frappe.throw(_("Could not load sensor data. Please try again."))

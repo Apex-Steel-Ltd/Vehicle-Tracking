@@ -292,6 +292,7 @@ def store_incomplete_delivery_reason(trip_id, pending_deliveries, reason):
             {
                 "custom_reason": reason,
                 "custom_update_datetime":datetime.now(),
+                "custom_end_time":datetime.now(),
                 "custom_trip_status":"Completed"
             })
         
