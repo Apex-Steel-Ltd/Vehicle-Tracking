@@ -1,13 +1,30 @@
-<div class="custom-report">
-    <h2 style="text-align:center; padding:10px;">Sensor Details</h2>
-    
-    <label for="vehicle-select" style="font-size: 14px;">Select Vehicle:</label>
-    <select id="vehicle-select" style="font-size: 14px;">
-    </select>
+<div class="vt-page vt-sensor-page">
+    <div class="vt-card">
+        <div class="form-group">
+            <label for="vehicle-select">{{ __("Select Vehicle") }}</label>
+            <select id="vehicle-select" class="form-control vt-select"></select>
+        </div>
 
-    <div id="sensor-container" style="margin-top: 15px;"></div>
+        <div id="sensor-container" class="vt-sensors"></div>
 
-    <button id="get-sensor-result" style="margin-top: 10px; display: none;">Result</button>
+        <div class="vt-actions">
+            <button id="get-sensor-result" class="btn btn-primary btn-sm" style="display:none;">{{ __("Get Result") }}</button>
+            <span id="sensor-updated" class="text-muted small"></span>
+        </div>
+    </div>
 
-    <div id="sensor-result" style="margin-top: 15px;"></div>
+    <div id="sensor-result" class="vt-result"></div>
 </div>
+
+<style>
+    /* Breathing room from the page edges */
+    .vt-page { padding: 16px 24px 32px; max-width: 1100px; margin: 0 auto; }
+    .vt-card { padding: 16px 20px; margin-bottom: 20px; background: var(--card-bg, #fff); border: 1px solid var(--border-color, #d1d8dd); border-radius: 8px; }
+    .vt-select { max-width: 360px; }
+    .vt-sensors { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 12px 0; }
+    .vt-sensors label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: normal; cursor: pointer; }
+    .vt-sensors input[type="checkbox"] { margin: 0; }
+    .vt-actions { display: flex; align-items: center; gap: 12px; }
+    .vt-result table { margin: 0; }
+    @media (max-width: 576px) { .vt-page { padding: 12px 12px 24px; } }
+</style>

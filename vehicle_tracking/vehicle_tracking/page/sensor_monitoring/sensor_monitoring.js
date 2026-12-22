@@ -1,145 +1,124 @@
-frappe.pages['sensor-monitoring'].on_page_load = function(wrapper) {
-	var page = frappe.ui.make_app_page({
-		parent: wrapper,
-		title: '	',
-		single_column: true
-	});
+frappe.pages['sensor-monitoring'].on_page_load = function (wrapper) {
+    const METHOD_NAMES = 'vehicle_tracking.vehicle_tracking.page.sensor_monitoring.sensor_monitoring.get_sensor_names';
+    const METHOD_DATA = 'vehicle_tracking.vehicle_tracking.page.sensor_monitoring.sensor_monitoring.get_sensor_data';
+    const esc = (v) => frappe.utils.escape_html(v == null ? '' : String(v));
 
-	// Render the HTML template
-    $(frappe.render_template("sensor_monitoring", {})).appendTo(page.main);
+    const page = frappe.ui.make_app_page({
+        parent: wrapper,
+        title: __('Sensor Details'),
+        single_column: true
+    });
+    const $main = $(page.main);   // scope all lookups to this page (ids repeat across pages)
+    page.set_primary_action(__('Refresh'), () => get_results(), 'refresh');
 
-	loadVehicles();
+    $(frappe.render_template('sensor_monitoring', {})).appendTo(page.main);
 
-	// Trigger when user selects a vehicle
-	$("#vehicle-select").on("change", function() {
-		$("#sensor-result").empty();
-		let selectedVehicle = $(this).val();
-		if(selectedVehicle) {
-			loadSensors(selectedVehicle);
-		} else {
-			$("#sensor-container").empty();
-			$("#sensor-result").empty();
-		}
-	});
+    const $vehicle = $main.find('#vehicle-select');
+    const $sensors = $main.find('#sensor-container');
+    const $button = $main.find('#get-sensor-result');
+    const $result = $main.find('#sensor-result');
+    const $updated = $main.find('#sensor-updated');
 
-	// Trigger API call when Result button is clicked
-	$("#get-sensor-result").on("click", function() {
-		let selectedVehicle = $("#vehicle-select").val();
-		let selectedSensors = $(".sensor-checkbox:checked").map(function() {
-			return $(this).val();
-		}).get();
+    load_vehicles();
 
-		if(selectedVehicle && selectedSensors.length > 0) {
-			frappe.call({
-				method: "vehicle_tracking.vehicle_tracking.page.sensor_monitoring.sensor_monitoring.get_sensor_data",
-				args: {
-					vehicle: selectedVehicle,
-					sensors: selectedSensors
-				},
-				callback: function(r) {
-					// $("#sensor-result").html(JSON.stringify(r.message, null, 2));
-					renderSensorResults(r.message || []);
-				}
-			});
-		}
-	});
+    $vehicle.on('change', function () {
+        $result.empty();
+        $updated.text('');
+        const vehicle = $(this).val();
+        if (vehicle) load_sensors(vehicle);
+        else { $sensors.empty(); $button.hide(); }
+    });
 
-	
-	function loadVehicles() {
-	
-		frappe.call({
-		method: "frappe.client.get_list",
-		args: {
-			doctype: "Vehicle",
-			fields: ["name"],
-			limit_page_length: 0
-		},
-		callback: function (r) {
-			let vehicleSelect = $("#vehicle-select");
-			vehicleSelect.empty();
-			vehicleSelect.append('<option value="">-- Select Vehicle --</option>');
-			if (r.message && r.message.length > 0) {
-				r.message.forEach(v => {
-					vehicleSelect.append(`<option value="${v.name}">${v.name}</option>`);
-				});
-			} else {
-				vehicleSelect.append('<option value="">No Vehicles Found</option>');
-			}
-		}
-	});
-}
+    $button.on('click', () => get_results());
 
-	function loadSensors(vehicleName) {
-		frappe.call({
-			method: "vehicle_tracking.vehicle_tracking.page.sensor_monitoring.sensor_monitoring.get_sensor_names",
-			args: {
-				vehicle: vehicleName
-			},
-			callback: function(r) {
-				let sensors = r.message || [];
-				let container = $("#sensor-container");
-				container.empty();
-				
-				let resultButton = $("#get-sensor-result");
-				resultButton.hide();
+    // "Select all" and individual boxes share one handler.
+    $sensors.on('change', 'input[type="checkbox"]', function () {
+        if ($(this).is('#sensor-all')) {
+            $sensors.find('.sensor-checkbox').prop('checked', $(this).prop('checked'));
+        } else {
+            const boxes = $sensors.find('.sensor-checkbox');
+            $main.find('#sensor-all').prop('checked', boxes.length === boxes.filter(':checked').length);
+        }
+        $button.prop('disabled', selected_sensors().length === 0);
+    });
 
-				if(sensors.length > 0) {
-					sensors.forEach(sensor => {
-						let checkbox = `
-							<div style="margin:5px;">
-								<input type="checkbox" class="sensor-checkbox" value="${sensor}" id="sensor_${sensor}">
-								<label for="sensor_${sensor}">${sensor}</label>
-							</div>
-						`;
-						container.append(checkbox);
-					});
-
-					// Show the button now that sensors exist
-					resultButton.show();
-					resultButton.prop("disabled", true);
-
-					// Listen for checkbox changes
-					$(".sensor-checkbox").on("change", function() {
-						let anyChecked = $(".sensor-checkbox:checked").length > 0;
-						$("#get-sensor-result").prop("disabled", !anyChecked);
-					});
-				} else {
-					container.append('<p>No sensors found for this vehicle.</p>');
-				}
-			}
-		});
-	}
-
-	function renderSensorResults(sensors) {
-    let container = $("#sensor-result");
-    container.empty(); // clear previous results
-
-    if (!sensors || sensors.length === 0) {
-        container.html("<p>No sensor data found.</p>");
-        return;
+    function selected_sensors() {
+        return $sensors.find('.sensor-checkbox:checked').map(function () { return $(this).val(); }).get();
     }
 
-    // Build HTML table
-    let table = `
-        <table class="table table-bordered" style="margin-top: 15px; font-size: 14px;">
-            <thead>
-                <tr>
-                    <th>Sensor Name</th>
-                    <th>Value</th>
-                </tr>
-            </thead>
-            <tbody>
-                ${sensors.map(s => `
-                    <tr>
-                        <td>${s.sensor}</td>
-                        <td>${s.value}</td>
-                    </tr>
-                `).join("")}
-            </tbody>
-        </table>
-    `;
+    function load_vehicles() {
+        frappe.call({
+            method: 'frappe.client.get_list',
+            args: { doctype: 'Vehicle', fields: ['name'], limit_page_length: 0 },
+            callback: function (r) {
+                $vehicle.empty().append(`<option value="">${__('-- Select Vehicle --')}</option>`);
+                if (r.message && r.message.length) {
+                    r.message.forEach(v => $vehicle.append(`<option value="${esc(v.name)}">${esc(v.name)}</option>`));
+                } else {
+                    $vehicle.append(`<option value="">${__('No Vehicles Found')}</option>`);
+                }
+            }
+        });
+    }
 
-    container.html(table);
-}
+    function load_sensors(vehicle) {
+        $sensors.html(`<span class="text-muted">${__('Loading sensors...')}</span>`);
+        $button.hide();
+        frappe.call({
+            method: METHOD_NAMES,
+            args: { vehicle: vehicle },
+            callback: function (r) {
+                if ($vehicle.val() !== vehicle) return;   // user switched vehicle meanwhile
+                const sensors = r.message || [];
+                $sensors.empty();
+                if (!sensors.length) {
+                    $sensors.html(`<p class="text-muted">${__('No sensors found for this vehicle.')}</p>`);
+                    return;
+                }
+                $sensors.append(`<label><input type="checkbox" id="sensor-all"> <b>${__('Select all')}</b></label>`);
+                sensors.forEach((name, i) => {
+                    $sensors.append(`<label for="sensor_${i}">
+                        <input type="checkbox" class="sensor-checkbox" id="sensor_${i}" value="${esc(name)}"> ${esc(name)}
+                    </label>`);
+                });
+                $button.show().prop('disabled', true);
+            },
+            error: () => $sensors.empty()
+        });
+    }
 
-}
+    function get_results() {
+        const vehicle = $vehicle.val();
+        const sensors = selected_sensors();
+        if (!vehicle || !sensors.length) {
+            frappe.show_alert({ message: __('Select a vehicle and at least one sensor'), indicator: 'orange' });
+            return;
+        }
+        $button.prop('disabled', true).text(__('Loading...'));
+        frappe.call({
+            method: METHOD_DATA,
+            args: { vehicle: vehicle, sensors: sensors },
+            callback: function (r) {
+                render_results(r.message || []);
+                $updated.text(`${__('Updated')} ${frappe.datetime.now_time()}`);
+            }
+        }).always(function () {
+            $button.prop('disabled', selected_sensors().length === 0).text(__('Get Result'));
+        });
+    }
+
+    function render_results(sensors) {
+        if (!sensors.length) {
+            $result.html(`<p class="text-muted">${__('No sensor data found.')}</p>`);
+            return;
+        }
+        $result.html(`
+            <table class="table table-bordered">
+                <thead><tr><th>${__('Sensor Name')}</th><th>${__('Value')}</th></tr></thead>
+                <tbody>
+                    ${sensors.map(s => `<tr><td>${esc(s.sensor)}</td><td>${esc(s.value)}</td></tr>`).join('')}
+                </tbody>
+            </table>
+        `);
+    }
+};

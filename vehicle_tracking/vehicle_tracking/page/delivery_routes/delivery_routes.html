@@ -1,8 +1,21 @@
-<div id="delivery-select-container"></div>
-<div id="trip-results-container" style="margin-top:20px;"></div>
+<div class="vt-page vt-route-page">
+    <div class="vt-card">
+        <div id="delivery-select-container" class="vt-modes"></div>
+        <div id="mode-input-container" class="vt-inputs"></div>
+    </div>
+    <div id="trip-results-container"></div>
+</div>
 
-<div id="trip_map" style="height:500px; margin-top:20px;"></div>
-
-<!-- Leaflet -->
-<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
-<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<style>
+    /* Breathing room from the page edges */
+    .vt-page { padding: 16px 24px 32px; max-width: 1400px; margin: 0 auto; }
+    .vt-card { padding: 16px 20px; margin-bottom: 20px; background: var(--card-bg, #fff); border: 1px solid var(--border-color, #d1d8dd); border-radius: 8px; }
+    .vt-modes { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 12px; }
+    .vt-modes label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: normal; cursor: pointer; }
+    .vt-modes input { margin: 0; }
+    .vt-inputs { max-width: 420px; }
+    .vt-inputs .form-control { margin-bottom: 10px; }
+    .vt-summary { margin-bottom: 8px; font-size: 12px; color: var(--text-muted, #6c7680); }
+    #trip-map { height: max(480px, calc(100vh - 380px)); width: 100%; border: 1px solid var(--border-color, #d1d8dd); border-radius: 8px; }
+    @media (max-width: 576px) { .vt-page { padding: 12px 12px 24px; } }
+</style>
